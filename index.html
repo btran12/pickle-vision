@@ -7,6 +7,8 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>PickleVision</title>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.11.0"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3"></script>
 <style>
   @import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;600&display=swap');
 
@@ -499,10 +501,14 @@
 
   <div class="sheet-sec">
     <div class="sec-lbl">Display</div>
+    <div class="tog-row"><span class="tog-lbl">Auto Court Detection</span>
+      <label class="tog"><input type="checkbox" id="togAutoCourt" checked><div class="tog-track"></div><div class="tog-thumb"></div></label></div>
     <div class="tog-row"><span class="tog-lbl">Court Lines Overlay</span>
       <label class="tog"><input type="checkbox" id="togLines" checked><div class="tog-track"></div><div class="tog-thumb"></div></label></div>
     <div class="tog-row"><span class="tog-lbl">Ball Marker</span>
       <label class="tog"><input type="checkbox" id="togBall" checked><div class="tog-track"></div><div class="tog-thumb"></div></label></div>
+    <div class="tog-row"><span class="tog-lbl">Player Detection</span>
+      <label class="tog"><input type="checkbox" id="togPlayers" checked><div class="tog-track"></div><div class="tog-thumb"></div></label></div>
     <div class="tog-row"><span class="tog-lbl">Motion Trail</span>
       <label class="tog"><input type="checkbox" id="togTrail" checked><div class="tog-track"></div><div class="tog-thumb"></div></label></div>
   </div>
@@ -552,6 +558,7 @@
   let prevFrame = null;
   let ballHistory = [];
   let courtCorners = [];
+  let detectedCourt = null;
   let isCalibrating = false;
   let statsIn = 0, statsOut = 0;
   let lastVerdictTime = 0;
@@ -559,7 +566,23 @@
   let landingPoints = [];
   let lastBallPos = null;
   let motionFrames = 0;
+  let detectedPlayers = [];
+  let cocoModel = null;
+  let modelLoading = false;
   const MAX_TRAIL = 24;
+
+  // ─── Load ML Models ──────────────────────────────────────────
+  async function loadModels() {
+    if (modelLoading || cocoModel) return;
+    modelLoading = true;
+    try {
+      cocoModel = await cocoSsd.load();
+      console.log('COCO-SSD model loaded');
+    } catch(e) {
+      console.error('Failed to load COCO model:', e);
+      modelLoading = false;
+    }
+  }
 
   // ─── Camera ──────────────────────────────────────────────────
   async function startCamera() {
@@ -577,6 +600,7 @@
       document.getElementById('toolbar').style.display   = 'flex';
       video.addEventListener('loadedmetadata', () => {
         syncSize();
+        loadModels();
         requestAnimationFrame(loop);
       }, { once: true });
     } catch(e) {
@@ -597,14 +621,26 @@
   window.addEventListener('orientationchange', () => setTimeout(syncSize, 300));
 
   // ─── Main Loop ───────────────────────────────────────────────
-  function loop() {
+  async function loop() {
     if (!video.videoWidth) { requestAnimationFrame(loop); return; }
     if (canvas.width !== video.videoWidth) syncSize();
 
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
 
+    // Auto-detect court if enabled
+    if (document.getElementById('togAutoCourt').checked && courtCorners.length === 0) {
+      detectedCourt = detectCourtLines(frame);
+    }
+
+    // Draw court
     if (document.getElementById('togLines').checked) drawCourt();
+
+    // Detect and draw players
+    if (document.getElementById('togPlayers').checked && cocoModel) {
+      await detectPlayers();
+      drawPlayers();
+    }
 
     const ball = detectBall(frame);
     document.getElementById('ballDot').classList.toggle('active', !!ball);
@@ -619,6 +655,165 @@
 
     prevFrame = frame;
     requestAnimationFrame(loop);
+  }
+
+  // ─── Auto Court Detection ────────────────────────────────────
+  function detectCourtLines(frame) {
+    const data = frame.data;
+    const W = frame.width, H = frame.height;
+    
+    // Convert to grayscale and apply edge detection
+    const edges = cannyEdgeDetection(frame);
+    
+    // Find horizontal and vertical lines
+    const hLines = findLines(edges, 'horizontal', 0.2);
+    const vLines = findLines(edges, 'vertical', 0.2);
+    
+    // Detect corners from intersecting lines
+    if (hLines.length >= 2 && vLines.length >= 2) {
+      const corners = findCorners(hLines, vLines);
+      if (corners.length >= 4) {
+        // Sort corners to get TL, TR, BR, BL
+        const sorted = sortCorners(corners);
+        return {
+          corners: sorted.map(c => ({ x: c.x / W, y: c.y / H })),
+          confidence: 0.7
+        };
+      }
+    }
+    return null;
+  }
+
+  function cannyEdgeDetection(frame) {
+    const W = frame.width, H = frame.height;
+    const data = frame.data;
+    const gray = new Uint8ClampedArray(W * H);
+
+    // Convert to grayscale
+    for (let i = 0; i < data.length; i += 4) {
+      gray[i / 4] = Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
+    }
+
+    // Simple Sobel edge detection
+    const edges = new Uint8ClampedArray(W * H);
+    for (let y = 1; y < H - 1; y++) {
+      for (let x = 1; x < W - 1; x++) {
+        const idx = y * W + x;
+        const gx = (-gray[(y-1)*W + (x-1)] - 2*gray[y*W + (x-1)] - gray[(y+1)*W + (x-1)] +
+                    gray[(y-1)*W + (x+1)] + 2*gray[y*W + (x+1)] + gray[(y+1)*W + (x+1)]) / 8;
+        const gy = (-gray[(y-1)*W + (x-1)] - 2*gray[(y-1)*W + x] - gray[(y-1)*W + (x+1)] +
+                    gray[(y+1)*W + (x-1)] + 2*gray[(y+1)*W + x] + gray[(y+1)*W + (x+1)]) / 8;
+        edges[idx] = Math.min(255, Math.sqrt(gx * gx + gy * gy));
+      }
+    }
+    return edges;
+  }
+
+  function findLines(edges, direction, threshold) {
+    const W = edges.length > 0 ? Math.round(Math.sqrt(edges.length)) : 640;
+    const H = edges.length > 0 ? Math.round(edges.length / W) : 480;
+    const lines = [];
+    const minLength = Math.min(W, H) * 0.3;
+    const edgeThreshold = 100 * threshold;
+
+    if (direction === 'horizontal') {
+      for (let y = Math.floor(H * 0.2); y < H * 0.9; y += Math.max(1, Math.floor(H / 20))) {
+        let startX = -1, length = 0;
+        for (let x = 0; x < W; x++) {
+          if (edges[y * W + x] > edgeThreshold) {
+            if (startX === -1) startX = x;
+            length++;
+          } else {
+            if (length > minLength) {
+              lines.push({ y, startX: startX - length + 1, endX: x, length });
+            }
+            startX = -1;
+            length = 0;
+          }
+        }
+        if (length > minLength) {
+          lines.push({ y, startX: startX - length + 1, endX: W, length });
+        }
+      }
+    } else {
+      for (let x = Math.floor(W * 0.2); x < W * 0.9; x += Math.max(1, Math.floor(W / 20))) {
+        let startY = -1, length = 0;
+        for (let y = 0; y < H; y++) {
+          if (edges[y * W + x] > edgeThreshold) {
+            if (startY === -1) startY = y;
+            length++;
+          } else {
+            if (length > minLength) {
+              lines.push({ x, startY: startY - length + 1, endY: y, length });
+            }
+            startY = -1;
+            length = 0;
+          }
+        }
+        if (length > minLength) {
+          lines.push({ x, startY: startY - length + 1, endY: H, length });
+        }
+      }
+    }
+    return lines;
+  }
+
+  function findCorners(hLines, vLines) {
+    const corners = [];
+    hLines.slice(0, 3).forEach(h => {
+      vLines.slice(0, 3).forEach(v => {
+        const x = v.x || (h.startX + h.endX) / 2;
+        const y = h.y || (v.startY + v.endY) / 2;
+        corners.push({ x, y });
+      });
+    });
+    return corners;
+  }
+
+  function sortCorners(corners) {
+    const sorted = [...corners].sort((a, b) => {
+      if (Math.abs(a.y - b.y) > 50) return a.y - b.y;
+      return a.x - b.x;
+    });
+    
+    const top = sorted.slice(0, Math.ceil(sorted.length / 2)).sort((a, b) => a.x - b.x);
+    const bottom = sorted.slice(Math.ceil(sorted.length / 2)).sort((a, b) => a.x - b.x);
+    
+    return [top[0], top[1], bottom[1], bottom[0]];
+  }
+
+  // ─── Player Detection ────────────────────────────────────────
+  async function detectPlayers() {
+    if (!cocoModel || !video.videoWidth) return;
+    try {
+      detectedPlayers = await cocoModel.estimateObjects(video);
+    } catch(e) {
+      console.log('Detection error:', e);
+    }
+  }
+
+  function drawPlayers() {
+    if (!detectedPlayers || detectedPlayers.length === 0) return;
+    
+    detectedPlayers.forEach(detection => {
+      const [x, y, width, height] = detection.bbox;
+      const score = detection.score;
+      
+      // Only draw person detections with high confidence
+      if (detection.class === 'person' && score > 0.4) {
+        const col = `rgba(53, 241, 200, ${Math.min(1, score * 1.5)})`;
+        
+        // Draw bounding box
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x, y, width, height);
+        
+        // Draw label
+        ctx.fillStyle = col;
+        ctx.font = 'bold 12px DM Mono, monospace';
+        ctx.fillText(`Player ${score.toFixed(2)}`, x + 5, y - 5);
+      }
+    });
   }
 
   // ─── Ball Detection (color + motion) ─────────────────────────
@@ -659,7 +854,8 @@
 
   // ─── Ball Marker ─────────────────────────────────────────────
   function drawMarker(ball) {
-    const inc = courtCorners.length===4 ? isInCourt(ball.x,ball.y) : null;
+    const activeCourt = courtCorners.length === 4 ? courtCorners : (detectedCourt ? detectedCourt.corners : null);
+    const inc = activeCourt ? isInCourt(ball.x, ball.y, activeCourt) : null;
     const col = inc===null ? '#35f1c8' : inc ? '#c8f135' : '#ff4d4d';
     const s = Math.max(1, canvas.width / window.innerWidth);
 
@@ -694,8 +890,11 @@
 
   // ─── Court Lines ─────────────────────────────────────────────
   function drawCourt() {
-    if (courtCorners.length === 4) {
-      const sc = courtCorners.map(c => ({ x:c.x*canvas.width, y:c.y*canvas.height }));
+    const corners = courtCorners.length === 4 ? courtCorners : 
+                    (detectedCourt && detectedCourt.corners ? detectedCourt.corners : null);
+    
+    if (corners && corners.length === 4) {
+      const sc = corners.map(c => ({ x:c.x*canvas.width, y:c.y*canvas.height }));
 
       ctx.beginPath(); ctx.moveTo(sc[0].x,sc[0].y);
       sc.forEach(c => ctx.lineTo(c.x,c.y)); ctx.closePath();
@@ -755,10 +954,10 @@
   }
 
   // ─── In/Out ──────────────────────────────────────────────────
-  function isInCourt(px,py) {
-    if (courtCorners.length!==4) return null;
+  function isInCourt(px,py,corners) {
+    if (!corners || corners.length!==4) return null;
     const nx=px/canvas.width, ny=py/canvas.height;
-    const poly=courtCorners;
+    const poly=corners;
     let inside=false;
     for (let i=0,j=poly.length-1; i<poly.length; j=i++) {
       const xi=poly[i].x,yi=poly[i].y,xj=poly[j].x,yj=poly[j].y;
@@ -769,7 +968,8 @@
 
   // ─── Landing Detection ───────────────────────────────────────
   function checkLanding(ball) {
-    const inc = isInCourt(ball.x, ball.y);
+    const activeCourt = courtCorners.length === 4 ? courtCorners : (detectedCourt ? detectedCourt.corners : null);
+    const inc = isInCourt(ball.x, ball.y, activeCourt);
     if (inc===null) return;
     const now = Date.now();
     if (lastBallPos) {
@@ -838,17 +1038,116 @@
     const W=trailCanvas.width, H=trailCanvas.height;
     trailCtx.clearRect(0,0,W,H);
     trailCtx.fillStyle='#0a0c0f'; trailCtx.fillRect(0,0,W,H);
-    trailCtx.strokeStyle='#c8f13540'; trailCtx.lineWidth=1;
-    trailCtx.strokeRect(16,10,W-32,H-20);
-    trailCtx.beginPath();
-    trailCtx.moveTo(16,H/2); trailCtx.lineTo(W-16,H/2);
-    trailCtx.strokeStyle='#35f1c840'; trailCtx.stroke();
-    landingPoints.forEach(p => {
-      const x=16+p.nx*(W-32), y=10+p.ny*(H-20);
-      trailCtx.beginPath(); trailCtx.arc(x,y,5,0,Math.PI*2);
-      trailCtx.fillStyle=p.inc?'#c8f135bb':'#ff4d4dbb'; trailCtx.fill();
-    });
+
+    // Get active court (manual or auto-detected)
+    const activeCorners = courtCorners.length === 4 ? courtCorners : 
+                          (detectedCourt && detectedCourt.corners ? detectedCourt.corners : null);
+
+    if (activeCorners && activeCorners.length === 4) {
+      // Map court corners to minimap
+      const padding = 10;
+      const mapW = W - 2 * padding;
+      const mapH = H - 2 * padding;
+      
+      const mcorners = activeCorners.map(c => ({
+        x: padding + c.x * mapW,
+        y: padding + c.y * mapH
+      }));
+
+      // Draw court outline
+      trailCtx.beginPath();
+      trailCtx.moveTo(mcorners[0].x, mcorners[0].y);
+      mcorners.forEach(c => trailCtx.lineTo(c.x, c.y));
+      trailCtx.closePath();
+      trailCtx.fillStyle='rgba(200,241,53,0.08)';
+      trailCtx.fill();
+      trailCtx.strokeStyle='#c8f135aa';
+      trailCtx.lineWidth=1.5;
+      trailCtx.stroke();
+
+      // Draw net line
+      const netL = mid(mcorners[0], mcorners[3]);
+      const netR = mid(mcorners[1], mcorners[2]);
+      trailCtx.beginPath();
+      trailCtx.moveTo(netL.x, netL.y);
+      trailCtx.lineTo(netR.x, netR.y);
+      trailCtx.strokeStyle='#35f1c8aa';
+      trailCtx.lineWidth=1;
+      trailCtx.setLineDash([3,2]);
+      trailCtx.stroke();
+      trailCtx.setLineDash([]);
+
+      // Draw kitchen lines
+      [0.28, 0.72].forEach(f => {
+        const kL = lerp(mcorners[0], mcorners[3], f);
+        const kR = lerp(mcorners[1], mcorners[2], f);
+        trailCtx.beginPath();
+        trailCtx.moveTo(kL.x, kL.y);
+        trailCtx.lineTo(kR.x, kR.y);
+        trailCtx.strokeStyle='rgba(200,241,53,0.35)';
+        trailCtx.lineWidth=0.75;
+        trailCtx.setLineDash([2,2]);
+        trailCtx.stroke();
+        trailCtx.setLineDash([]);
+      });
+
+      // Draw corner markers
+      mcorners.forEach((c, i) => {
+        trailCtx.beginPath();
+        trailCtx.arc(c.x, c.y, 3, 0, Math.PI*2);
+        trailCtx.fillStyle='#c8f135cc';
+        trailCtx.fill();
+      });
+    } else {
+      // Fallback: simple rectangle court
+      trailCtx.strokeStyle='#c8f13540'; 
+      trailCtx.lineWidth=1;
+      trailCtx.strokeRect(10, 10, W-20, H-20);
+      trailCtx.beginPath();
+      trailCtx.moveTo(10, H/2); 
+      trailCtx.lineTo(W-10, H/2);
+      trailCtx.strokeStyle='#35f1c840'; 
+      trailCtx.stroke();
+    }
+
+    // Draw landing points
+    if (activeCorners && activeCorners.length === 4) {
+      const padding = 10;
+      const mapW = W - 2 * padding;
+      const mapH = H - 2 * padding;
+      
+      landingPoints.forEach(p => {
+        const x = padding + p.nx * mapW;
+        const y = padding + p.ny * mapH;
+        trailCtx.beginPath();
+        trailCtx.arc(x, y, 4, 0, Math.PI*2);
+        trailCtx.fillStyle = p.inc ? '#c8f135dd' : '#ff4d4ddd';
+        trailCtx.fill();
+        if (p.inc) {
+          trailCtx.strokeStyle = '#c8f135ff';
+        } else {
+          trailCtx.strokeStyle = '#ff4d4dff';
+        }
+        trailCtx.lineWidth = 1;
+        trailCtx.stroke();
+      });
+    } else {
+      // Fallback: simple dot display
+      landingPoints.forEach(p => {
+        const x=10+p.nx*(W-20), y=10+p.ny*(H-20);
+        trailCtx.beginPath(); 
+        trailCtx.arc(x,y,4,0,Math.PI*2);
+        trailCtx.fillStyle=p.inc?'#c8f135dd':'#ff4d4ddd'; 
+        trailCtx.fill();
+      });
+    }
+
+    // Draw title/info
+    trailCtx.fillStyle='#c8f13588';
+    trailCtx.font='11px DM Mono, monospace';
+    trailCtx.fillText(`Landings: ${landingPoints.length}`, 12, H-3);
   }
+
 
   // ─── Calibration ─────────────────────────────────────────────
   function toggleCalibration() {
