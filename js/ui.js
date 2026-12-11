@@ -47,7 +47,6 @@ function applySettingsToInputs() {
   el.vSens.textContent = String(state.settings.sensitivity);
   el.motionThresh.value = String(state.settings.motion);
   el.vMotion.textContent = String(state.settings.motion);
-  el.ballColorPicker.value = state.settings.ballColor;
 }
 
 function bindSettings() {
@@ -71,11 +70,6 @@ function bindSettings() {
     el.vMotion.textContent = el.motionThresh.value;
   });
   el.motionThresh.addEventListener('change', () => state.persist.settings());
-
-  el.ballColorPicker.addEventListener('input', () => {
-    state.settings.ballColor = el.ballColorPicker.value;
-  });
-  el.ballColorPicker.addEventListener('change', () => state.persist.settings());
 }
 
 function bindSheet() {

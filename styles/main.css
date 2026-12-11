@@ -463,18 +463,6 @@ input[type=range]::-moz-range-thumb {
   cursor: pointer;
 }
 
-.color-row { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
-.color-row label { font-size: 14px; flex: 1; }
-input[type=color] {
-  width: 44px;
-  height: 34px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: none;
-  cursor: pointer;
-  padding: 3px;
-}
-
 .calib-hint {
   background: rgba(200, 241, 53, 0.06);
   border: 1px solid rgba(200, 241, 53, 0.2);

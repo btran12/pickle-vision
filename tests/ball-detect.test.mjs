@@ -1,15 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { findBall, findBallNear, hexToRgb } from '../js/lib/ball-detect.js';
+import { findBall, findBallNear, prepareFrame } from '../js/lib/ball-detect.js';
 
 const WIDTH = 160;
 const HEIGHT = 90;
-const TARGET = hexToRgb('#d4e812');
-const OPTIONS = { target: TARGET, maxColorDist: 110, motionThreshold: 30, minPixels: 5 };
+const COURT = [30, 60, 120];
+const BALL = [230, 245, 200];
+
+// Deliberately NOT the configured ball colour: the detector scores brightness contrast,
+// so it must work on a pale, washed-out ball as well as a saturated one.
+const OPTIONS = { minContrast: 24, motionThreshold: 30, minPixels: 4 };
 
 function frame() {
-  return { data: new Uint8ClampedArray(WIDTH * HEIGHT * 4), width: WIDTH, height: HEIGHT };
+  const data = new Uint8ClampedArray(WIDTH * HEIGHT * 4);
+  for (let i = 0; i < data.length; i += 4) {
+    data[i] = COURT[0];
+    data[i + 1] = COURT[1];
+    data[i + 2] = COURT[2];
+    data[i + 3] = 255;
+  }
+  return { data, width: WIDTH, height: HEIGHT };
 }
 
 function fillRect(image, x0, y0, size, [r, g, b]) {
@@ -24,48 +35,50 @@ function fillRect(image, x0, y0, size, [r, g, b]) {
   }
 }
 
-test('hexToRgb parses a colour and falls back on garbage', () => {
-  assert.deepEqual(hexToRgb('#d4e812'), { r: 212, g: 232, b: 18 });
-  assert.deepEqual(hexToRgb('nope'), { r: 0, g: 0, b: 0 });
-});
+test('findBall locates a small moving blob', () => {
+  const current = frame();
+  fillRect(current, 84, 40, 8, BALL);
+  const previous = frame();
 
-test('findBall locates a moving blob of the configured colour', () => {
-  const image = frame();
-  fillRect(image, 118, 56, 8, [212, 232, 18]);
-
-  const ball = findBall(image, frame(), OPTIONS);
+  const ball = findBall(prepareFrame(current), previous, OPTIONS);
 
   assert.ok(ball, 'blob should be detected');
-  assert.ok(Math.abs(ball.x - 122 / WIDTH) < 0.04, `x was ${ball.x}`);
-  assert.ok(Math.abs(ball.y - 60 / HEIGHT) < 0.05, `y was ${ball.y}`);
-});
-
-test('findBall picks the densest blob instead of averaging both', () => {
-  const image = frame();
-  fillRect(image, 118, 56, 8, [212, 232, 18]);
-  fillRect(image, 200, 20, 6, [212, 232, 18]);
-
-  const ball = findBall(image, frame(), OPTIONS);
-
-  assert.ok(ball);
-  assert.ok(ball.x < 0.85, 'should report the large blob, not the midpoint of both');
-  assert.ok(Math.abs(ball.x - 122 / WIDTH) < 0.05);
+  assert.ok(Math.abs(ball.x - 88 / WIDTH) < 0.05, `x was ${ball.x}`);
+  assert.ok(Math.abs(ball.y - 44 / HEIGHT) < 0.06, `y was ${ball.y}`);
 });
 
 test('findBall ignores a static frame (motion gate)', () => {
-  const image = frame();
-  fillRect(image, 40, 30, 8, [212, 232, 18]);
+  const current = frame();
+  fillRect(current, 40, 30, 8, BALL);
+  const prepared = prepareFrame(current);
 
-  assert.equal(findBall(image, image, OPTIONS), null);
+  assert.equal(findBall(prepared, current, OPTIONS), null);
 });
 
 test('findBallNear still sees a ball that has stopped moving', () => {
-  const image = frame();
-  fillRect(image, 40, 30, 8, [212, 232, 18]);
+  const current = frame();
+  fillRect(current, 40, 30, 8, BALL);
+  const prepared = prepareFrame(current);
 
-  assert.equal(findBall(image, image, OPTIONS), null);
-  const local = findBallNear(image, image, { x: 44 / WIDTH, y: 34 / HEIGHT }, OPTIONS);
+  assert.equal(findBall(prepared, current, OPTIONS), null);
+  const local = findBallNear(prepared, current, { x: 44 / WIDTH, y: 34 / HEIGHT }, OPTIONS);
 
   assert.ok(local, 'a landed ball must remain visible to confirm the landing');
-  assert.ok(Math.abs(local.x - 44 / WIDTH) < 0.05);
+  assert.ok(Math.abs(local.x - 44 / WIDTH) < 0.06);
+  assert.ok(Math.abs(local.y - 34 / HEIGHT) < 0.06);
+});
+
+test('findBall rejects bright blue objects such as the court or a shirt', () => {
+  const current = frame();
+  fillRect(current, 60, 30, 10, [40, 120, 255]);
+  const previous = frame();
+
+  assert.equal(findBall(prepareFrame(current), previous, OPTIONS), null);
+});
+
+test('findBall does not confuse the court surface for a ball', () => {
+  const current = frame();
+  const previous = frame();
+
+  assert.equal(findBall(prepareFrame(current), previous, OPTIONS), null);
 });

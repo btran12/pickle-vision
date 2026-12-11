@@ -16,7 +16,6 @@ export const DEFAULT_SETTINGS = {
   trail: true,
   sensitivity: 65,
   motion: 30,
-  ballColor: '#d4e812',
 };
 
 export const state = {
@@ -81,9 +80,7 @@ export function loadState() {
     const merged = { ...DEFAULT_SETTINGS, ...settings };
     merged.sensitivity = clamp(Number(merged.sensitivity) || DEFAULT_SETTINGS.sensitivity, 10, 100);
     merged.motion = clamp(Number(merged.motion) || DEFAULT_SETTINGS.motion, 5, 80);
-    if (typeof merged.ballColor !== 'string' || !/^#[0-9a-f]{6}$/i.test(merged.ballColor)) {
-      merged.ballColor = DEFAULT_SETTINGS.ballColor;
-    }
+    delete merged.ballColor;
     for (const key of ['autoCourt', 'lines', 'ball', 'players', 'trail']) {
       merged[key] = !!merged[key];
     }

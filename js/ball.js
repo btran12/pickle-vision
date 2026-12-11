@@ -1,7 +1,7 @@
 // Ball pipeline: detect -> track -> draw.
 
 import { state } from './state.js';
-import { findBall, findBallNear, hexToRgb } from './lib/ball-detect.js';
+import { findBall, findBallNear, prepareFrame } from './lib/ball-detect.js';
 import { BallTracker } from './lib/ball-track.js';
 import { frameToScreen, pointInPolygon } from './lib/geometry.js';
 import { context, transform } from './viewport.js';
@@ -16,23 +16,29 @@ export function resetBall() {
  * Runs one detection pass and feeds the tracker.
  * @returns {{ball: {x:number,y:number}|null, inCourt: boolean|null, landing: {x:number,y:number}|null}}
  */
-export function processBall(frame, prevFrame, tMs, court) {
+export function processBall(frame, prevFrame, prevAt, tMs, court) {
   const settings = state.settings;
+  const prepared = prepareFrame(frame);
+
+  // A frame pair that is more than a moment apart is not a motion signal: the whole scene
+  // differs, so every static bright object would look like a moving ball.
+  if (tMs - prevAt > 200) prevFrame = null;
+
   const options = {
-    target: hexToRgb(settings.ballColor),
-    maxColorDist: 30 + settings.sensitivity * 1.2,
+    // Higher sensitivity = a lower contrast floor = fainter balls are accepted.
+    minContrast: 46 - settings.sensitivity * 0.3,
     motionThreshold: settings.motion,
-    minPixels: 5,
+    minPixels: 4,
   };
 
   const isInCourt = court ? (point) => pointInPolygon(point, court) : () => false;
 
   let detection = null;
   if (tracker.prev) {
-    detection = findBallNear(frame, prevFrame, tracker.prev, options);
+    detection = findBallNear(prepared, prevFrame, tracker.prev, options);
   }
   if (!detection) {
-    detection = findBall(frame, prevFrame, options);
+    detection = findBall(prepared, prevFrame, options);
   }
 
   const { landing } = tracker.update(detection, tMs, isInCourt);

@@ -12,14 +12,15 @@ No build step, no server-side code, no data leaves the device.
 - Safe-area insets, haptic verdict feedback, touch-sized controls, installable as a web app
 
 ### Court detection & calibration
-- **Auto detection** — Sobel edges plus longest-run line scanning, computed on a small frame and locked in once two consecutive results agree
+- **Auto detection** — perspective-aware: a Hough transform finds the two converging sidelines and the near baseline, and a court-surface colour probe locates the far edge (the far baseline is often hidden behind the net). Corners are the line intersections, locked in once two consecutive results agree.
 - **Manual 4-corner calibration** — tap top-left → top-right → bottom-right → bottom-left; saved across reloads
 - Overlay shows the court polygon, the **net line**, and both **kitchen lines** at their true position (7 ft of a 44 ft court), with labelled corners
 - Calibration is stored normalized to the camera frame, so it survives orientation and window-size changes
 
 ### Ball tracking
-- Two-pass detection: a global colour + motion scan to acquire the ball, then a local colour-only scan around the predicted position — a landed ball stops moving, and motion gating would otherwise hide the exact frame that confirms the landing
-- Candidates are binned into a coarse grid so two yellow objects are never averaged into one phantom point
+- Works on a **pale, tiny ball** (5-10 px at 640 px wide): instead of matching a fixed RGB colour, it scores a multi-scale **difference-of-boxes** response, which fires on a small isolated bright spot and ignores large bright regions like a player's shirt
+- Global pass requires frame-to-frame motion (so static court lines are ignored); a second pass searches a small window around the tracked position with colour only, because a landed ball stops moving
+- Blobs are rejected unless they are small, roughly round and reasonably solid — this keeps white court lines and corner junctions out
 - Trajectory-aware landing rule: 3+ fast frames, then a stop that holds for 120 ms, inside the court polygon, with a 1.2 s cooldown
 - Glowing marker with crosshair, colour-coded IN/OUT, plus a motion trail
 
@@ -65,19 +66,20 @@ Tap **ACTIVATE CAMERA**, allow permission, then open **Settings → Start calibr
 
 **Display:** Auto Court Detection · Court Lines Overlay · Ball Marker · Player Detection · Motion Trail
 
-**Tuning:** Detection Sensitivity (colour tolerance) · Motion Threshold (frame-difference gate) · Ball Color Filter
+**Tuning:** Detection Sensitivity (contrast floor) · Motion Threshold (frame-difference gate)
 
 Turning **Auto Court Detection** off discards the auto-detected court (manual calibration is unaffected); turning it back on re-detects.
 
 ## How it works
 
 ```
-video element ──(drawImage, 320px wide)──> detection canvas ──> getImageData
+video element ──(drawImage, 640px wide)──> detection canvas ──> getImageData
                                                                     │
              ┌──────────────────────────────────────────────────────┤
              ▼                          ▼                           ▼
-   court detection (Sobel)     player detection (COCO-SSD)   ball detection
-   every 400 ms until locked   throttled to 700 ms           colour + motion
+   court detection (Hough)     player detection (COCO-SSD)   ball detection
+   every 500 ms until locked   throttled to 700 ms           difference-of-boxes
+                                                             + motion + shape
                                                                     │
                                                           trajectory tracker
                                                                     │
@@ -88,7 +90,7 @@ video element ──(drawImage, 320px wide)──> detection canvas ──> getI
 
 The overlay canvas is sized to the viewport (device pixel ratio aware) and drawn in CSS pixels. Normalized coordinates are mapped with `coverTransform(srcW, srcH, viewportW, viewportH)`, which is the same crop-and-scale the browser applies to the `<video>`.
 
-Detection runs on a 320 px-wide copy of the frame, so the per-frame readback is ~35× smaller than a 1080p `getImageData` and the whole pipeline stays smooth on a phone.
+Detection runs on a 640 px-wide copy of the frame: big enough that a distant ball still covers a handful of pixels, while the per-frame readback stays ~9× smaller than a 1080p `getImageData`.
 
 Only manual calibration is persisted. An auto-detected court belongs to the current camera view, so it is re-detected on every load instead of going stale.
 
@@ -114,8 +116,8 @@ js/
   dom.js                 element lookup
   lib/                   pure, DOM-free logic (unit tested)
     geometry.js          point-in-polygon, cover transform, corner sorting
-    court-detect.js      Sobel + line scanning
-    ball-detect.js       colour/motion candidate detection
+    court-detect.js      Hough lines + surface probe
+    ball-detect.js       difference-of-boxes blob detection
     ball-track.js        landing state machine
 tests/                   node:test suites for lib/
 ```
@@ -136,10 +138,12 @@ When changing shell files, bump `CACHE_VERSION` in [sw.js](./sw.js) so installed
 ## Browser support & limitations
 
 - Requires `getUserMedia`: Chrome, Edge, Safari, Firefox. Best on a phone with a stable rear-camera view.
-- Auto court detection is a heuristic — it looks for the two longest horizontal and vertical line pairs. Clear, high-contrast courts work best; lighting changes and other courts in frame can confuse it, and manual calibration is always more reliable.
+- Auto court detection needs the two sidelines, one baseline and the court surface to be visible. It handles perspective, but a court shot from an extreme angle, a heavily occluded court, or a surface that blends into the background will fall back to manual calibration — which is always more reliable.
+- The far court edge is estimated from the surface boundary, so it can be a little generous (a few feet) when the surface extends past the far baseline.
 - Judging uses 2D screen position only. Ball height is not modelled, so a bouncing ball is judged where it projects onto the court.
-- Colour detection depends on lighting and ball colour; set the filter and sensitivity per court.
-- The detection rate is bounded by the camera and by per-frame CPU work; closing other tabs helps on older phones.
+- Very small, fast balls can be missed between frames. 640 px detection width is a compromise between reach and frame rate; the engine keeps up at 30 fps on a current phone.
+- The first second after starting can drop frames while the camera and the COCO-SSD model warm up.
+- The COCO-SSD model load briefly blocks the main thread (~0.5-1 s) a couple of seconds after start; player boxes appear afterwards.
 
 ## Privacy
 

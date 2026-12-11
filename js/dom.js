@@ -37,7 +37,6 @@ const IDS = [
   'vSens',
   'motionThresh',
   'vMotion',
-  'ballColorPicker',
   'calibSheetBtn',
   'btnResetCourt',
   'btnSheetClear',

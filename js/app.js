@@ -4,8 +4,8 @@
 // That is what guarantees flipping the camera cannot leave a second loop running (each loop
 // used to be started again from a loadedmetadata listener and never cancelled).
 //
-// Detection happens on a 320px-wide offscreen canvas, so per-frame work and the
-// getImageData readback are ~35x smaller than the 1920x1080 full-res frame.
+// Detection happens on a 640px-wide offscreen canvas so small, distant balls still have
+// enough pixels to register, while the readback stays ~9x smaller than a 1080p frame.
 
 import { el } from './dom.js';
 import { state } from './state.js';
@@ -15,7 +15,7 @@ import { drawBall, drawTrail, processBall } from './ball.js';
 import { drawPlayers, loadPlayerModel, updatePlayers } from './players.js';
 import { judgeLanding } from './scoring.js';
 
-const DETECT_WIDTH = 320;
+const DETECT_WIDTH = 640;
 
 let generation = 0;
 let detectCanvas = null;
@@ -23,6 +23,7 @@ let detectCtx = null;
 let detectW = 0;
 let detectH = 0;
 let previousFrame = null;
+let previousFrameAt = 0;
 
 export function stopPipeline() {
   generation++;
@@ -36,8 +37,11 @@ export function startPipeline() {
     detectCtx = detectCanvas.getContext('2d', { willReadFrequently: true });
   }
   previousFrame = null;
+  previousFrameAt = 0;
 
-  loadPlayerModel();
+  // Loading COCO-SSD downloads and compiles a model on the main thread; doing it on the
+  // first frame stalls ball tracking for about a second. Start it once the loop is warm.
+  setTimeout(loadPlayerModel, 2500);
   requestAnimationFrame((tMs) => tick(tMs, current));
 }
 
@@ -51,6 +55,7 @@ function ensureDetectSize(videoW, videoH) {
   detectCanvas.width = width;
   detectCanvas.height = height;
   previousFrame = null;
+  previousFrameAt = 0;
 }
 
 function tick(tMs, current) {
@@ -79,8 +84,9 @@ function tick(tMs, current) {
   if (state.settings.lines) drawCourt(court);
   drawPlayers();
 
-  const result = processBall(frame, previousFrame, tMs, court);
+  const result = processBall(frame, previousFrame, previousFrameAt, tMs, court);
   previousFrame = frame;
+  previousFrameAt = tMs;
 
   if (result.ball) {
     if (state.settings.trail) drawTrail();
