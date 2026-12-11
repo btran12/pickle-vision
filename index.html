@@ -2,405 +2,28 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0c0f">
+<meta name="description" content="Real-time pickleball line judge. Point your camera at the court, calibrate four corners, and get live IN/OUT calls.">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="PickleVision">
 <title>PickleVision</title>
-<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.11.0"></script>
-<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3"></script>
-<style>
-  @import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;600&display=swap');
-
-  :root {
-    --bg: #0a0c0f;
-    --panel: #111318ee;
-    --border: #1e2229;
-    --accent: #c8f135;
-    --accent2: #35f1c8;
-    --danger: #ff4d4d;
-    --text: #e8eaf0;
-    --muted: #666e80;
-    --safe-bottom: env(safe-area-inset-bottom, 0px);
-    --safe-top: env(safe-area-inset-top, 0px);
-  }
-
-  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
-
-  html, body {
-    width:100%; height:100%;
-    overflow:hidden;
-    background:#000;
-    font-family:'DM Sans', sans-serif;
-    color:var(--text);
-    touch-action:manipulation;
-  }
-
-  /* ── FULLSCREEN VIDEO ── */
-  #videoEl {
-    position:fixed; inset:0;
-    width:100%; height:100%;
-    object-fit:cover;
-    display:block;
-    background:#000;
-  }
-
-  #overlayCanvas {
-    position:fixed; inset:0;
-    width:100%; height:100%;
-    pointer-events:none;
-    z-index:2;
-  }
-  #overlayCanvas.calibrating { pointer-events:all; }
-
-  /* ── START SCREEN ── */
-  #startScreen {
-    position:fixed; inset:0; z-index:30;
-    background:radial-gradient(ellipse at 50% 40%, #0f1a22 0%, #0a0c0f 70%);
-    display:flex; flex-direction:column;
-    align-items:center; justify-content:center;
-    gap:20px; padding:40px 32px;
-    padding-top:calc(40px + var(--safe-top));
-    padding-bottom:calc(40px + var(--safe-bottom));
-  }
-
-  .start-icon {
-    width:88px; height:88px;
-    border:2px solid var(--accent); border-radius:50%;
-    display:flex; align-items:center; justify-content:center;
-    box-shadow:0 0 50px rgba(200,241,53,0.25);
-    animation:breathe 3s ease-in-out infinite;
-  }
-  .start-icon svg { width:40px; height:40px; }
-  @keyframes breathe {
-    0%,100% { box-shadow:0 0 40px rgba(200,241,53,0.2); }
-    50%      { box-shadow:0 0 80px rgba(200,241,53,0.45); }
-  }
-
-  .start-title {
-    font-family:'Bebas Neue', sans-serif;
-    font-size:52px; letter-spacing:5px;
-    color:var(--accent);
-    text-shadow:0 0 40px rgba(200,241,53,0.4);
-    text-align:center;
-  }
-
-  .start-sub {
-    font-size:15px; color:var(--muted);
-    text-align:center; line-height:1.65;
-    max-width:300px;
-  }
-
-  .btn-start {
-    background:var(--accent); color:#0a0c0f;
-    border:none; padding:18px 48px;
-    font-family:'Bebas Neue', sans-serif;
-    font-size:22px; letter-spacing:3px; cursor:pointer;
-    clip-path:polygon(10px 0%, 100% 0%, calc(100% - 10px) 100%, 0% 100%);
-    width:100%; max-width:280px;
-    transition:transform 0.1s;
-    -webkit-appearance:none;
-  }
-  .btn-start:active { transform:scale(0.96); }
-
-  /* ── TOP HUD ── */
-  #topHud {
-    position:fixed; top:0; left:0; right:0; z-index:10;
-    padding:12px 16px;
-    padding-top:calc(12px + var(--safe-top));
-    display:none; align-items:center; justify-content:space-between;
-    background:linear-gradient(to bottom, rgba(0,0,0,0.72) 0%, transparent 100%);
-  }
-
-  .logo-sm {
-    font-family:'Bebas Neue', sans-serif;
-    font-size:22px; letter-spacing:3px;
-    color:var(--accent);
-    text-shadow:0 0 20px rgba(200,241,53,0.5);
-  }
-
-  .hud-pills { display:flex; gap:8px; align-items:center; }
-
-  .hud-pill {
-    display:flex; align-items:center; gap:5px;
-    background:rgba(0,0,0,0.55);
-    backdrop-filter:blur(8px);
-    border:1px solid rgba(255,255,255,0.1);
-    border-radius:20px; padding:5px 10px;
-    font-family:'DM Mono', monospace;
-    font-size:10px; letter-spacing:1px;
-    color:var(--muted); text-transform:uppercase;
-  }
-
-  .hud-dot {
-    width:6px; height:6px; border-radius:50%;
-    background:var(--muted); transition:all 0.3s;
-  }
-  .hud-dot.active {
-    background:var(--accent);
-    box-shadow:0 0 8px var(--accent);
-    animation:pulse 1.5s infinite;
-  }
-  @keyframes pulse {
-    0%,100% { opacity:1; transform:scale(1); }
-    50%      { opacity:0.5; transform:scale(0.75); }
-  }
-
-  /* ── FLOATING STATS ── */
-  #floatStats {
-    position:fixed; top:0; right:16px; z-index:10;
-    display:none; flex-direction:column; gap:6px;
-    padding-top:calc(60px + var(--safe-top));
-  }
-
-  .fstat {
-    background:rgba(0,0,0,0.6);
-    backdrop-filter:blur(10px);
-    border:1px solid rgba(255,255,255,0.08);
-    border-radius:8px; padding:6px 12px;
-    text-align:center; min-width:54px;
-  }
-  .fstat-val {
-    font-family:'Bebas Neue', sans-serif;
-    font-size:28px; line-height:1;
-  }
-  .fstat-val.g { color:var(--accent); }
-  .fstat-val.r { color:var(--danger); }
-  .fstat-lbl {
-    font-family:'DM Mono', monospace;
-    font-size:9px; letter-spacing:1px;
-    color:var(--muted); text-transform:uppercase;
-  }
-
-  /* ── VERDICT ── */
-  #verdictOverlay {
-    position:fixed; top:50%; left:50%;
-    transform:translate(-50%, -50%);
-    z-index:20; display:none; pointer-events:none;
-  }
-  #verdictOverlay.show { display:block; animation:vPop 0.3s cubic-bezier(0.175,0.885,0.32,1.275); }
-  @keyframes vPop {
-    from { transform:translate(-50%,-50%) scale(0.5); opacity:0; }
-    to   { transform:translate(-50%,-50%) scale(1);   opacity:1; }
-  }
-
-  .verdict-badge {
-    font-family:'Bebas Neue', sans-serif;
-    font-size:90px; letter-spacing:8px;
-    padding:10px 52px;
-    clip-path:polygon(16px 0%, 100% 0%, calc(100% - 16px) 100%, 0% 100%);
-    text-shadow:0 4px 30px rgba(0,0,0,0.4);
-    white-space:nowrap;
-  }
-  .verdict-badge.in  { background:var(--accent); color:#0a0c0f; box-shadow:0 0 80px rgba(200,241,53,0.6); }
-  .verdict-badge.out { background:var(--danger);  color:#fff;    box-shadow:0 0 80px rgba(255,77,77,0.6); }
-
-  /* ── CALIBRATION HINT PILL ── */
-  #calibHint {
-    position:fixed; bottom:110px; left:50%;
-    transform:translateX(-50%); z-index:20;
-    background:rgba(0,0,0,0.75);
-    backdrop-filter:blur(10px);
-    border:1px solid var(--accent2); border-radius:20px;
-    padding:10px 22px;
-    font-family:'DM Mono', monospace;
-    font-size:13px; letter-spacing:1px;
-    color:var(--accent2); white-space:nowrap;
-    display:none;
-  }
-  #calibHint.show { display:block; }
-
-  /* ── BOTTOM TOOLBAR ── */
-  #toolbar {
-    position:fixed; bottom:0; left:0; right:0; z-index:15;
-    padding:10px 12px;
-    padding-bottom:calc(10px + var(--safe-bottom));
-    background:linear-gradient(to top, rgba(0,0,0,0.82) 0%, transparent 100%);
-    display:none; align-items:center; justify-content:space-around; gap:8px;
-  }
-
-  .tool-btn {
-    display:flex; flex-direction:column; align-items:center; gap:4px;
-    background:rgba(0,0,0,0.62);
-    backdrop-filter:blur(10px);
-    border:1px solid rgba(255,255,255,0.1); border-radius:14px;
-    padding:10px 14px; cursor:pointer;
-    color:var(--muted);
-    font-family:'DM Mono', monospace;
-    font-size:9px; letter-spacing:1px; text-transform:uppercase;
-    min-width:62px; transition:all 0.12s;
-    -webkit-appearance:none;
-  }
-  .tool-btn svg { width:22px; height:22px; }
-  .tool-btn:active { transform:scale(0.92); background:rgba(255,255,255,0.08); }
-  .tool-btn.active { border-color:var(--accent2); color:var(--accent2); }
-
-  /* ── SHEET BACKDROP ── */
-  #sheetBackdrop {
-    position:fixed; inset:0; z-index:24;
-    background:rgba(0,0,0,0.5);
-    backdrop-filter:blur(2px);
-    display:none;
-  }
-  #sheetBackdrop.show { display:block; }
-
-  /* ── BOTTOM SHEET ── */
-  #sheet {
-    position:fixed; bottom:0; left:0; right:0; z-index:25;
-    background:var(--bg);
-    border-top:1px solid var(--border);
-    border-radius:20px 20px 0 0;
-    transform:translateY(100%);
-    transition:transform 0.35s cubic-bezier(0.4,0,0.2,1);
-    max-height:88vh; overflow-y:auto;
-    padding-bottom:calc(24px + var(--safe-bottom));
-  }
-  #sheet.open { transform:translateY(0); }
-
-  .sheet-handle {
-    width:40px; height:4px;
-    background:var(--border); border-radius:2px;
-    margin:14px auto 8px;
-  }
-
-  .sheet-title {
-    font-family:'Bebas Neue', sans-serif;
-    font-size:22px; letter-spacing:3px; color:var(--text);
-    padding:8px 20px 16px;
-    border-bottom:1px solid var(--border);
-  }
-
-  .sheet-sec { padding:18px 20px; border-bottom:1px solid var(--border); }
-
-  .sec-lbl {
-    font-family:'DM Mono', monospace;
-    font-size:10px; letter-spacing:2px;
-    text-transform:uppercase; color:var(--muted);
-    margin-bottom:14px;
-  }
-
-  .stats-row {
-    display:grid; grid-template-columns:repeat(4,1fr); gap:8px;
-  }
-  .stat-card {
-    background:#0a0c0f; border:1px solid var(--border);
-    border-radius:10px; padding:12px 8px; text-align:center;
-  }
-  .stat-val { font-family:'Bebas Neue', sans-serif; font-size:30px; line-height:1; }
-  .stat-val.g { color:var(--accent); }
-  .stat-val.r { color:var(--danger); }
-  .stat-val.c { color:var(--accent2); }
-  .stat-lbl { font-size:10px; color:var(--muted); text-transform:uppercase; letter-spacing:1px; margin-top:3px; }
-
-  .tog-row {
-    display:flex; align-items:center; justify-content:space-between;
-    margin-bottom:16px;
-  }
-  .tog-row:last-child { margin-bottom:0; }
-  .tog-lbl { font-size:15px; }
-
-  .tog { position:relative; width:46px; height:26px; flex-shrink:0; }
-  .tog input { display:none; }
-  .tog-track {
-    position:absolute; inset:0;
-    background:var(--border); border-radius:13px;
-    cursor:pointer; transition:background 0.2s;
-  }
-  .tog input:checked + .tog-track { background:var(--accent); }
-  .tog-thumb {
-    position:absolute; top:3px; left:3px;
-    width:20px; height:20px;
-    background:#fff; border-radius:50%;
-    transition:transform 0.2s; pointer-events:none;
-  }
-  .tog input:checked ~ .tog-thumb { transform:translateX(20px); }
-
-  .sl-row { margin-bottom:16px; }
-  .sl-head { display:flex; justify-content:space-between; margin-bottom:8px; }
-  .sl-name { font-size:14px; }
-  .sl-val { font-family:'DM Mono', monospace; font-size:12px; color:var(--accent); }
-
-  input[type=range] {
-    width:100%; -webkit-appearance:none;
-    height:4px; background:var(--border); border-radius:2px; outline:none;
-  }
-  input[type=range]::-webkit-slider-thumb {
-    -webkit-appearance:none;
-    width:24px; height:24px; border-radius:50%;
-    background:var(--accent); cursor:pointer;
-    box-shadow:0 0 10px rgba(200,241,53,0.4);
-  }
-
-  .color-row { display:flex; align-items:center; gap:12px; margin-bottom:8px; }
-  .color-row label { font-size:14px; flex:1; }
-  input[type=color] {
-    width:44px; height:34px;
-    border:1px solid var(--border); border-radius:8px;
-    background:none; cursor:pointer; padding:3px;
-  }
-
-  .calib-hint {
-    background:rgba(200,241,53,0.06);
-    border:1px solid rgba(200,241,53,0.2);
-    border-radius:10px; padding:12px 14px;
-    font-size:13px; color:var(--muted); line-height:1.55;
-    margin-bottom:12px;
-  }
-  .calib-hint strong { color:var(--accent); }
-
-  .btn-sh {
-    width:100%; padding:15px; border-radius:12px; border:none;
-    font-family:'DM Mono', monospace;
-    font-size:12px; letter-spacing:2px; text-transform:uppercase;
-    cursor:pointer; transition:transform 0.1s;
-    margin-bottom:10px; -webkit-appearance:none;
-  }
-  .btn-sh:last-child { margin-bottom:0; }
-  .btn-sh:active { transform:scale(0.97); }
-  .btn-primary   { background:var(--accent2); color:#0a0c0f; }
-  .btn-secondary { background:var(--border); color:var(--muted); }
-  .btn-danger    { background:rgba(255,77,77,0.12); color:var(--danger); border:1px solid rgba(255,77,77,0.25); }
-
-  .minimap-wrap {
-    background:#0a0c0f; border:1px solid var(--border);
-    border-radius:10px; overflow:hidden; margin-top:10px;
-  }
-  #trailCanvas { width:100%; display:block; }
-
-  .log-list { display:flex; flex-direction:column; gap:6px; }
-  .log-item {
-    display:flex; align-items:center; gap:10px;
-    padding:10px 12px;
-    background:#0a0c0f; border:1px solid var(--border);
-    border-radius:8px;
-    font-family:'DM Mono', monospace; font-size:12px;
-    animation:slideIn 0.2s ease;
-  }
-  @keyframes slideIn {
-    from { opacity:0; transform:translateX(12px); }
-    to   { opacity:1; transform:translateX(0); }
-  }
-  .log-dot { width:9px; height:9px; border-radius:50%; flex-shrink:0; }
-  .log-dot.in  { background:var(--accent); }
-  .log-dot.out { background:var(--danger); }
-  .log-verdict { font-weight:600; }
-  .log-verdict.in  { color:var(--accent); }
-  .log-verdict.out { color:var(--danger); }
-  .log-coords { color:var(--muted); margin-left:auto; font-size:11px; }
-
-  ::-webkit-scrollbar { width:3px; }
-  ::-webkit-scrollbar-track { background:transparent; }
-  ::-webkit-scrollbar-thumb { background:var(--border); border-radius:2px; }
-</style>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles/main.css">
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.11.0/dist/tf.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js" defer></script>
 </head>
 <body>
 
-<video id="videoEl" autoplay muted playsinline></video>
-<canvas id="overlayCanvas"></canvas>
+<video id="videoEl" autoplay muted playsinline aria-label="Live camera preview"></video>
+<canvas id="overlayCanvas" aria-hidden="true"></canvas>
 
-<!-- START SCREEN -->
-<div id="startScreen">
-  <div class="start-icon">
+<section id="startScreen" aria-labelledby="startTitle">
+  <div class="start-icon" aria-hidden="true">
     <svg viewBox="0 0 40 40" fill="none" stroke="#c8f135" stroke-width="1.5">
       <circle cx="20" cy="20" r="15"/>
       <circle cx="20" cy="20" r="5"/>
@@ -410,38 +33,34 @@
       <line x1="31" y1="20" x2="35" y2="20"/>
     </svg>
   </div>
-  <div class="start-title">PickleVision</div>
-  <div class="start-sub">Point your rear camera at the pickleball court. Detect court lines and track ball landings in real time.</div>
-  <button class="btn-start" onclick="startCamera()">ACTIVATE CAMERA</button>
-</div>
+  <h1 class="start-title" id="startTitle">PickleVision</h1>
+  <p class="start-sub">Point your rear camera at the pickleball court. Detect court lines and track ball landings in real time.</p>
+  <button class="btn-start" id="btnStart" type="button">Activate camera</button>
+  <p class="start-error" id="startError" role="alert"></p>
+</section>
 
-<!-- TOP HUD -->
-<div id="topHud">
+<header id="topHud">
   <div class="logo-sm">PICKLEVISION</div>
   <div class="hud-pills">
-    <div class="hud-pill"><div class="hud-dot active"></div><span>LIVE</span></div>
-    <div class="hud-pill"><div class="hud-dot" id="ballDot"></div><span id="ballLbl">BALL</span></div>
+    <div class="hud-pill"><span class="hud-dot active"></span><span>LIVE</span></div>
+    <div class="hud-pill"><span class="hud-dot" id="ballDot"></span><span>BALL</span></div>
   </div>
-</div>
+</header>
 
-<!-- FLOATING STATS -->
-<div id="floatStats">
+<aside id="floatStats" aria-hidden="true">
   <div class="fstat"><div class="fstat-val g" id="fIn">0</div><div class="fstat-lbl">IN</div></div>
   <div class="fstat"><div class="fstat-val r" id="fOut">0</div><div class="fstat-lbl">OUT</div></div>
-</div>
+</aside>
 
-<!-- VERDICT -->
-<div id="verdictOverlay">
+<div id="verdictOverlay" role="status" aria-live="polite">
   <div class="verdict-badge" id="verdictBadge">IN</div>
 </div>
 
-<!-- CALIBRATION HINT -->
-<div id="calibHint">TAP CORNER 1 / 4</div>
+<div id="calibHint" role="status" aria-live="polite">TAP CORNER 1 / 4</div>
 
-<!-- BOTTOM TOOLBAR -->
-<div id="toolbar">
-  <button class="tool-btn" id="btnCalib" onclick="toggleCalibration()">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+<nav id="toolbar" aria-label="Court tools">
+  <button class="tool-btn" id="btnCalib" type="button" aria-label="Calibrate court corners">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
       <rect x="3" y="3" width="18" height="18" rx="2"/>
       <circle cx="12" cy="12" r="3"/>
       <line x1="12" y1="3" x2="12" y2="7"/><line x1="12" y1="17" x2="12" y2="21"/>
@@ -450,16 +69,16 @@
     Calibrate
   </button>
 
-  <button class="tool-btn" onclick="flipCamera()">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+  <button class="tool-btn" id="btnFlip" type="button" aria-label="Flip camera">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
       <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
       <circle cx="12" cy="13" r="4"/>
     </svg>
-    Flip Cam
+    Flip cam
   </button>
 
-  <button class="tool-btn" onclick="openSheet()">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+  <button class="tool-btn" id="btnSettings" type="button" aria-label="Open settings and stats">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
       <line x1="4" y1="6" x2="20" y2="6"/>
       <line x1="4" y1="12" x2="20" y2="12"/>
       <line x1="4" y1="18" x2="20" y2="18"/>
@@ -467,22 +86,20 @@
     Settings
   </button>
 
-  <button class="tool-btn" onclick="clearAll()" style="color:#ff4d4d77;border-color:rgba(255,77,77,0.25)">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+  <button class="tool-btn tool-danger" id="btnClear" type="button" aria-label="Clear stats and history">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
       <polyline points="3 6 5 6 21 6"/>
       <path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/>
     </svg>
     Clear
   </button>
-</div>
+</nav>
 
-<!-- SHEET BACKDROP -->
-<div id="sheetBackdrop" onclick="closeSheet()"></div>
+<div id="sheetBackdrop"></div>
 
-<!-- BOTTOM SHEET -->
-<div id="sheet">
-  <div class="sheet-handle"></div>
-  <div class="sheet-title">Settings &amp; Stats</div>
+<section id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" aria-hidden="true">
+  <div class="sheet-handle" aria-hidden="true"></div>
+  <h2 class="sheet-title" id="sheetTitle">Settings &amp; Stats</h2>
 
   <div class="sheet-sec">
     <div class="sec-lbl">Session Stats</div>
@@ -501,30 +118,30 @@
 
   <div class="sheet-sec">
     <div class="sec-lbl">Display</div>
-    <div class="tog-row"><span class="tog-lbl">Auto Court Detection</span>
-      <label class="tog"><input type="checkbox" id="togAutoCourt" checked><div class="tog-track"></div><div class="tog-thumb"></div></label></div>
-    <div class="tog-row"><span class="tog-lbl">Court Lines Overlay</span>
-      <label class="tog"><input type="checkbox" id="togLines" checked><div class="tog-track"></div><div class="tog-thumb"></div></label></div>
-    <div class="tog-row"><span class="tog-lbl">Ball Marker</span>
-      <label class="tog"><input type="checkbox" id="togBall" checked><div class="tog-track"></div><div class="tog-thumb"></div></label></div>
-    <div class="tog-row"><span class="tog-lbl">Player Detection</span>
-      <label class="tog"><input type="checkbox" id="togPlayers" checked><div class="tog-track"></div><div class="tog-thumb"></div></label></div>
-    <div class="tog-row"><span class="tog-lbl">Motion Trail</span>
-      <label class="tog"><input type="checkbox" id="togTrail" checked><div class="tog-track"></div><div class="tog-thumb"></div></label></div>
+    <div class="tog-row"><label class="tog-lbl" id="lblAutoCourt" for="togAutoCourt">Auto Court Detection</label>
+      <label class="tog"><input type="checkbox" id="togAutoCourt" aria-labelledby="lblAutoCourt"><span class="tog-track"></span><span class="tog-thumb"></span></label></div>
+    <div class="tog-row"><label class="tog-lbl" id="lblLines" for="togLines">Court Lines Overlay</label>
+      <label class="tog"><input type="checkbox" id="togLines" aria-labelledby="lblLines"><span class="tog-track"></span><span class="tog-thumb"></span></label></div>
+    <div class="tog-row"><label class="tog-lbl" id="lblBall" for="togBall">Ball Marker</label>
+      <label class="tog"><input type="checkbox" id="togBall" aria-labelledby="lblBall"><span class="tog-track"></span><span class="tog-thumb"></span></label></div>
+    <div class="tog-row"><label class="tog-lbl" id="lblPlayers" for="togPlayers">Player Detection</label>
+      <label class="tog"><input type="checkbox" id="togPlayers" aria-labelledby="lblPlayers"><span class="tog-track"></span><span class="tog-thumb"></span></label></div>
+    <div class="tog-row"><label class="tog-lbl" id="lblTrail" for="togTrail">Motion Trail</label>
+      <label class="tog"><input type="checkbox" id="togTrail" aria-labelledby="lblTrail"><span class="tog-track"></span><span class="tog-thumb"></span></label></div>
   </div>
 
   <div class="sheet-sec">
     <div class="sec-lbl">Detection Tuning</div>
     <div class="sl-row">
-      <div class="sl-head"><span class="sl-name">Detection Sensitivity</span><span class="sl-val" id="vSens">65</span></div>
-      <input type="range" id="sensitivity" min="10" max="100" value="65" oninput="document.getElementById('vSens').textContent=this.value">
+      <div class="sl-head"><label class="sl-name" for="sensitivity">Detection Sensitivity</label><span class="sl-val" id="vSens">65</span></div>
+      <input type="range" id="sensitivity" min="10" max="100" value="65">
     </div>
     <div class="sl-row">
-      <div class="sl-head"><span class="sl-name">Motion Threshold</span><span class="sl-val" id="vMotion">30</span></div>
-      <input type="range" id="motionThresh" min="5" max="80" value="30" oninput="document.getElementById('vMotion').textContent=this.value">
+      <div class="sl-head"><label class="sl-name" for="motionThresh">Motion Threshold</label><span class="sl-val" id="vMotion">30</span></div>
+      <input type="range" id="motionThresh" min="5" max="80" value="30">
     </div>
     <div class="color-row">
-      <label>Ball Color Filter</label>
+      <label for="ballColorPicker">Ball Color Filter</label>
       <input type="color" id="ballColorPicker" value="#d4e812">
     </div>
   </div>
@@ -532,698 +149,19 @@
   <div class="sheet-sec">
     <div class="sec-lbl">Court Calibration</div>
     <div class="calib-hint"><strong>How to calibrate:</strong> Close this panel, tap "Calibrate" in the toolbar, then tap the <strong>4 court corners</strong> on the live view — top-left → top-right → bottom-right → bottom-left.</div>
-    <button class="btn-sh btn-primary" id="calibSheetBtn" onclick="closeSheet(); setTimeout(toggleCalibration,300)">⊹ START CALIBRATION</button>
-    <button class="btn-sh btn-secondary" onclick="resetCalibration()">Reset Court</button>
+    <button class="btn-sh btn-primary" id="calibSheetBtn" type="button">Start calibration</button>
+    <button class="btn-sh btn-secondary" id="btnResetCourt" type="button">Reset court</button>
   </div>
 
   <div class="sheet-sec">
-    <div class="sec-lbl" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+    <div class="sec-lbl log-head">
       <span>Event Log</span>
-      <button class="btn-sh btn-danger" style="width:auto;padding:6px 14px;font-size:10px;margin:0" onclick="clearAll()">Clear All</button>
+      <button class="btn-sh btn-danger btn-inline" id="btnSheetClear" type="button">Clear all</button>
     </div>
     <div class="log-list" id="logList"></div>
   </div>
-</div>
+</section>
 
-<script>
-  // ─── State ───────────────────────────────────────────────────
-  const video       = document.getElementById('videoEl');
-  const canvas      = document.getElementById('overlayCanvas');
-  const ctx         = canvas.getContext('2d');
-  const trailCanvas = document.getElementById('trailCanvas');
-  const trailCtx    = trailCanvas.getContext('2d');
-
-  let stream = null;
-  let facingMode = 'environment';
-  let prevFrame = null;
-  let ballHistory = [];
-  let courtCorners = [];
-  let detectedCourt = null;
-  let isCalibrating = false;
-  let statsIn = 0, statsOut = 0;
-  let lastVerdictTime = 0;
-  let verdictTimeout = null;
-  let landingPoints = [];
-  let lastBallPos = null;
-  let motionFrames = 0;
-  let detectedPlayers = [];
-  let cocoModel = null;
-  let modelLoading = false;
-  const MAX_TRAIL = 24;
-
-  // ─── Load ML Models ──────────────────────────────────────────
-  async function loadModels() {
-    if (modelLoading || cocoModel) return;
-    modelLoading = true;
-    try {
-      cocoModel = await cocoSsd.load();
-      console.log('COCO-SSD model loaded');
-    } catch(e) {
-      console.error('Failed to load COCO model:', e);
-      modelLoading = false;
-    }
-  }
-
-  // ─── Camera ──────────────────────────────────────────────────
-  async function startCamera() {
-    try {
-      if (stream) stream.getTracks().forEach(t => t.stop());
-      stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode, width:{ideal:1920}, height:{ideal:1080} },
-        audio: false
-      });
-      video.srcObject = stream;
-      await video.play();
-      document.getElementById('startScreen').style.display = 'none';
-      document.getElementById('topHud').style.display    = 'flex';
-      document.getElementById('floatStats').style.display = 'flex';
-      document.getElementById('toolbar').style.display   = 'flex';
-      video.addEventListener('loadedmetadata', () => {
-        syncSize();
-        loadModels();
-        requestAnimationFrame(loop);
-      }, { once: true });
-    } catch(e) {
-      alert('Camera error: ' + e.message);
-    }
-  }
-
-  async function flipCamera() {
-    facingMode = facingMode === 'environment' ? 'user' : 'environment';
-    await startCamera();
-  }
-
-  function syncSize() {
-    canvas.width  = video.videoWidth  || window.innerWidth;
-    canvas.height = video.videoHeight || window.innerHeight;
-  }
-  window.addEventListener('resize', syncSize);
-  window.addEventListener('orientationchange', () => setTimeout(syncSize, 300));
-
-  // ─── Main Loop ───────────────────────────────────────────────
-  async function loop() {
-    if (!video.videoWidth) { requestAnimationFrame(loop); return; }
-    if (canvas.width !== video.videoWidth) syncSize();
-
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
-
-    // Auto-detect court if enabled
-    if (document.getElementById('togAutoCourt').checked && courtCorners.length === 0) {
-      detectedCourt = detectCourtLines(frame);
-    }
-
-    // Draw court
-    if (document.getElementById('togLines').checked) drawCourt();
-
-    // Detect and draw players
-    if (document.getElementById('togPlayers').checked && cocoModel) {
-      await detectPlayers();
-      drawPlayers();
-    }
-
-    const ball = detectBall(frame);
-    document.getElementById('ballDot').classList.toggle('active', !!ball);
-
-    if (ball) {
-      ballHistory.push(ball);
-      if (ballHistory.length > MAX_TRAIL) ballHistory.shift();
-      if (document.getElementById('togTrail').checked) drawTrail();
-      if (document.getElementById('togBall').checked)  drawMarker(ball);
-      checkLanding(ball);
-    }
-
-    prevFrame = frame;
-    requestAnimationFrame(loop);
-  }
-
-  // ─── Auto Court Detection ────────────────────────────────────
-  function detectCourtLines(frame) {
-    const data = frame.data;
-    const W = frame.width, H = frame.height;
-    
-    // Convert to grayscale and apply edge detection
-    const edges = cannyEdgeDetection(frame);
-    
-    // Find horizontal and vertical lines
-    const hLines = findLines(edges, 'horizontal', 0.2);
-    const vLines = findLines(edges, 'vertical', 0.2);
-    
-    // Detect corners from intersecting lines
-    if (hLines.length >= 2 && vLines.length >= 2) {
-      const corners = findCorners(hLines, vLines);
-      if (corners.length >= 4) {
-        // Sort corners to get TL, TR, BR, BL
-        const sorted = sortCorners(corners);
-        return {
-          corners: sorted.map(c => ({ x: c.x / W, y: c.y / H })),
-          confidence: 0.7
-        };
-      }
-    }
-    return null;
-  }
-
-  function cannyEdgeDetection(frame) {
-    const W = frame.width, H = frame.height;
-    const data = frame.data;
-    const gray = new Uint8ClampedArray(W * H);
-
-    // Convert to grayscale
-    for (let i = 0; i < data.length; i += 4) {
-      gray[i / 4] = Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
-    }
-
-    // Simple Sobel edge detection
-    const edges = new Uint8ClampedArray(W * H);
-    for (let y = 1; y < H - 1; y++) {
-      for (let x = 1; x < W - 1; x++) {
-        const idx = y * W + x;
-        const gx = (-gray[(y-1)*W + (x-1)] - 2*gray[y*W + (x-1)] - gray[(y+1)*W + (x-1)] +
-                    gray[(y-1)*W + (x+1)] + 2*gray[y*W + (x+1)] + gray[(y+1)*W + (x+1)]) / 8;
-        const gy = (-gray[(y-1)*W + (x-1)] - 2*gray[(y-1)*W + x] - gray[(y-1)*W + (x+1)] +
-                    gray[(y+1)*W + (x-1)] + 2*gray[(y+1)*W + x] + gray[(y+1)*W + (x+1)]) / 8;
-        edges[idx] = Math.min(255, Math.sqrt(gx * gx + gy * gy));
-      }
-    }
-    return edges;
-  }
-
-  function findLines(edges, direction, threshold) {
-    const W = edges.length > 0 ? Math.round(Math.sqrt(edges.length)) : 640;
-    const H = edges.length > 0 ? Math.round(edges.length / W) : 480;
-    const lines = [];
-    const minLength = Math.min(W, H) * 0.3;
-    const edgeThreshold = 100 * threshold;
-
-    if (direction === 'horizontal') {
-      for (let y = Math.floor(H * 0.2); y < H * 0.9; y += Math.max(1, Math.floor(H / 20))) {
-        let startX = -1, length = 0;
-        for (let x = 0; x < W; x++) {
-          if (edges[y * W + x] > edgeThreshold) {
-            if (startX === -1) startX = x;
-            length++;
-          } else {
-            if (length > minLength) {
-              lines.push({ y, startX: startX - length + 1, endX: x, length });
-            }
-            startX = -1;
-            length = 0;
-          }
-        }
-        if (length > minLength) {
-          lines.push({ y, startX: startX - length + 1, endX: W, length });
-        }
-      }
-    } else {
-      for (let x = Math.floor(W * 0.2); x < W * 0.9; x += Math.max(1, Math.floor(W / 20))) {
-        let startY = -1, length = 0;
-        for (let y = 0; y < H; y++) {
-          if (edges[y * W + x] > edgeThreshold) {
-            if (startY === -1) startY = y;
-            length++;
-          } else {
-            if (length > minLength) {
-              lines.push({ x, startY: startY - length + 1, endY: y, length });
-            }
-            startY = -1;
-            length = 0;
-          }
-        }
-        if (length > minLength) {
-          lines.push({ x, startY: startY - length + 1, endY: H, length });
-        }
-      }
-    }
-    return lines;
-  }
-
-  function findCorners(hLines, vLines) {
-    const corners = [];
-    hLines.slice(0, 3).forEach(h => {
-      vLines.slice(0, 3).forEach(v => {
-        const x = v.x || (h.startX + h.endX) / 2;
-        const y = h.y || (v.startY + v.endY) / 2;
-        corners.push({ x, y });
-      });
-    });
-    return corners;
-  }
-
-  function sortCorners(corners) {
-    const sorted = [...corners].sort((a, b) => {
-      if (Math.abs(a.y - b.y) > 50) return a.y - b.y;
-      return a.x - b.x;
-    });
-    
-    const top = sorted.slice(0, Math.ceil(sorted.length / 2)).sort((a, b) => a.x - b.x);
-    const bottom = sorted.slice(Math.ceil(sorted.length / 2)).sort((a, b) => a.x - b.x);
-    
-    return [top[0], top[1], bottom[1], bottom[0]];
-  }
-
-  // ─── Player Detection ────────────────────────────────────────
-  async function detectPlayers() {
-    if (!cocoModel || !video.videoWidth) return;
-    try {
-      detectedPlayers = await cocoModel.estimateObjects(video);
-    } catch(e) {
-      console.log('Detection error:', e);
-    }
-  }
-
-  function drawPlayers() {
-    if (!detectedPlayers || detectedPlayers.length === 0) return;
-    
-    detectedPlayers.forEach(detection => {
-      const [x, y, width, height] = detection.bbox;
-      const score = detection.score;
-      
-      // Only draw person detections with high confidence
-      if (detection.class === 'person' && score > 0.4) {
-        const col = `rgba(53, 241, 200, ${Math.min(1, score * 1.5)})`;
-        
-        // Draw bounding box
-        ctx.strokeStyle = col;
-        ctx.lineWidth = 2;
-        ctx.strokeRect(x, y, width, height);
-        
-        // Draw label
-        ctx.fillStyle = col;
-        ctx.font = 'bold 12px DM Mono, monospace';
-        ctx.fillText(`Player ${score.toFixed(2)}`, x + 5, y - 5);
-      }
-    });
-  }
-
-  // ─── Ball Detection (color + motion) ─────────────────────────
-  function detectBall(frame) {
-    const data = frame.data, W = frame.width, H = frame.height;
-    const sens  = parseInt(document.getElementById('sensitivity').value);
-    const mothr = parseInt(document.getElementById('motionThresh').value);
-    const hex = document.getElementById('ballColorPicker').value;
-    const tr = parseInt(hex.slice(1,3),16);
-    const tg = parseInt(hex.slice(3,5),16);
-    const tb = parseInt(hex.slice(5,7),16);
-
-    let candidates = [];
-    const step = Math.max(2, Math.floor(Math.min(W,H)/240));
-
-    for (let y = step; y < H-step; y += step) {
-      for (let x = step; x < W-step; x += step) {
-        const i = (y*W+x)*4;
-        const r=data[i], g=data[i+1], b=data[i+2];
-        const dist = Math.sqrt((r-tr)**2+(g-tg)**2+(b-tb)**2);
-        if (dist > 255-sens*1.5) continue;
-        if ((r+g+b)/3 < 90) continue;
-        if (prevFrame) {
-          const pd=prevFrame.data;
-          if (Math.abs(r-pd[i])+Math.abs(g-pd[i+1])+Math.abs(b-pd[i+2]) < mothr) continue;
-        }
-        candidates.push({ x, y, score: 255-dist });
-      }
-    }
-
-    if (candidates.length < 3) return null;
-    candidates.sort((a,b) => b.score-a.score);
-    const top = candidates.slice(0, Math.min(40, candidates.length));
-    let cx=0, cy=0;
-    top.forEach(c => { cx+=c.x; cy+=c.y; });
-    return { x: Math.round(cx/top.length), y: Math.round(cy/top.length) };
-  }
-
-  // ─── Ball Marker ─────────────────────────────────────────────
-  function drawMarker(ball) {
-    const activeCourt = courtCorners.length === 4 ? courtCorners : (detectedCourt ? detectedCourt.corners : null);
-    const inc = activeCourt ? isInCourt(ball.x, ball.y, activeCourt) : null;
-    const col = inc===null ? '#35f1c8' : inc ? '#c8f135' : '#ff4d4d';
-    const s = Math.max(1, canvas.width / window.innerWidth);
-
-    ctx.beginPath(); ctx.arc(ball.x,ball.y,26*s,0,Math.PI*2);
-    ctx.strokeStyle=col+'44'; ctx.lineWidth=10*s; ctx.stroke();
-
-    ctx.beginPath(); ctx.arc(ball.x,ball.y,14*s,0,Math.PI*2);
-    ctx.strokeStyle=col; ctx.lineWidth=2.5*s; ctx.stroke();
-
-    ctx.beginPath(); ctx.arc(ball.x,ball.y,5*s,0,Math.PI*2);
-    ctx.fillStyle=col; ctx.fill();
-
-    ctx.strokeStyle=col+'bb'; ctx.lineWidth=1.5*s;
-    ctx.setLineDash([5*s,5*s]);
-    ctx.beginPath();
-    ctx.moveTo(ball.x-44*s,ball.y); ctx.lineTo(ball.x+44*s,ball.y);
-    ctx.moveTo(ball.x,ball.y-44*s); ctx.lineTo(ball.x,ball.y+44*s);
-    ctx.stroke(); ctx.setLineDash([]);
-  }
-
-  // ─── Trail ───────────────────────────────────────────────────
-  function drawTrail() {
-    for (let i=1; i<ballHistory.length; i++) {
-      const a = i/ballHistory.length;
-      ctx.beginPath();
-      ctx.moveTo(ballHistory[i-1].x, ballHistory[i-1].y);
-      ctx.lineTo(ballHistory[i].x, ballHistory[i].y);
-      ctx.strokeStyle = `rgba(200,241,53,${a*0.55})`;
-      ctx.lineWidth = a*4+1; ctx.stroke();
-    }
-  }
-
-  // ─── Court Lines ─────────────────────────────────────────────
-  function drawCourt() {
-    const corners = courtCorners.length === 4 ? courtCorners : 
-                    (detectedCourt && detectedCourt.corners ? detectedCourt.corners : null);
-    
-    if (corners && corners.length === 4) {
-      const sc = corners.map(c => ({ x:c.x*canvas.width, y:c.y*canvas.height }));
-
-      ctx.beginPath(); ctx.moveTo(sc[0].x,sc[0].y);
-      sc.forEach(c => ctx.lineTo(c.x,c.y)); ctx.closePath();
-      ctx.fillStyle='rgba(200,241,53,0.05)'; ctx.fill();
-      ctx.strokeStyle='#c8f135'; ctx.lineWidth=2.5; ctx.setLineDash([]); ctx.stroke();
-
-      sc.forEach((c,i) => {
-        ctx.beginPath(); ctx.arc(c.x,c.y,8,0,Math.PI*2);
-        ctx.fillStyle='#c8f135'; ctx.fill();
-        ctx.fillStyle='#c8f135'; ctx.font='bold 12px DM Mono,monospace';
-        ctx.fillText(['TL','TR','BR','BL'][i], c.x+10, c.y-10);
-      });
-
-      // Net line
-      const nL=mid(sc[0],sc[3]), nR=mid(sc[1],sc[2]);
-      ctx.beginPath(); ctx.moveTo(nL.x,nL.y); ctx.lineTo(nR.x,nR.y);
-      ctx.strokeStyle='rgba(53,241,200,0.65)'; ctx.lineWidth=2;
-      ctx.setLineDash([8,5]); ctx.stroke(); ctx.setLineDash([]);
-
-      // Kitchen lines
-      [0.28, 0.72].forEach(f => {
-        const kL=lerp(sc[0],sc[3],f), kR=lerp(sc[1],sc[2],f);
-        ctx.beginPath(); ctx.moveTo(kL.x,kL.y); ctx.lineTo(kR.x,kR.y);
-        ctx.strokeStyle='rgba(200,241,53,0.3)'; ctx.lineWidth=1.5;
-        ctx.setLineDash([5,5]); ctx.stroke(); ctx.setLineDash([]);
-      });
-    }
-
-    // Show tapped corners during calibration
-    if (isCalibrating) {
-      courtCorners.forEach(c => {
-        const sx=c.x*canvas.width, sy=c.y*canvas.height;
-        ctx.beginPath(); ctx.arc(sx,sy,16,0,Math.PI*2);
-        ctx.strokeStyle='#35f1c8'; ctx.lineWidth=3; ctx.stroke();
-        ctx.beginPath(); ctx.arc(sx,sy,5,0,Math.PI*2);
-        ctx.fillStyle='#35f1c8'; ctx.fill();
-      });
-    } else if (courtCorners.length < 4) {
-      autoLines();
-    }
-  }
-
-  function autoLines() {
-    if (!prevFrame) return;
-    const data=prevFrame.data, W=canvas.width, H=canvas.height;
-    ctx.strokeStyle='rgba(200,241,53,0.3)'; ctx.lineWidth=1.5; ctx.setLineDash([4,4]);
-    for (let y=Math.floor(H*0.2); y<H*0.85; y+=Math.floor(H/10)) {
-      let run=0,sx=-1;
-      for (let x=0; x<W; x++) {
-        const i=(y*W+x)*4;
-        const bright=data[i]>175&&data[i+1]>175&&data[i+2]>90;
-        if (bright) { if(sx<0) sx=x; run++; }
-        else { if(run>W*0.12) { ctx.beginPath(); ctx.moveTo(sx,y); ctx.lineTo(sx+run,y); ctx.stroke(); } run=0; sx=-1; }
-      }
-    }
-    ctx.setLineDash([]);
-  }
-
-  // ─── In/Out ──────────────────────────────────────────────────
-  function isInCourt(px,py,corners) {
-    if (!corners || corners.length!==4) return null;
-    const nx=px/canvas.width, ny=py/canvas.height;
-    const poly=corners;
-    let inside=false;
-    for (let i=0,j=poly.length-1; i<poly.length; j=i++) {
-      const xi=poly[i].x,yi=poly[i].y,xj=poly[j].x,yj=poly[j].y;
-      if ((yi>ny)!==(yj>ny) && nx<(xj-xi)*(ny-yi)/(yj-yi)+xi) inside=!inside;
-    }
-    return inside;
-  }
-
-  // ─── Landing Detection ───────────────────────────────────────
-  function checkLanding(ball) {
-    const activeCourt = courtCorners.length === 4 ? courtCorners : (detectedCourt ? detectedCourt.corners : null);
-    const inc = isInCourt(ball.x, ball.y, activeCourt);
-    if (inc===null) return;
-    const now = Date.now();
-    if (lastBallPos) {
-      const dx=ball.x-lastBallPos.x, dy=ball.y-lastBallPos.y;
-      const spd=Math.sqrt(dx*dx+dy*dy);
-      if (spd<5 && motionFrames>3 && now-lastVerdictTime>1500) {
-        lastVerdictTime=now;
-        fireVerdict(inc, ball);
-        motionFrames=0;
-      } else if (spd>8) motionFrames++;
-    }
-    lastBallPos=ball;
-  }
-
-  function fireVerdict(inc, ball) {
-    const ov=document.getElementById('verdictOverlay');
-    const bd=document.getElementById('verdictBadge');
-    bd.textContent = inc ? 'IN' : 'OUT';
-    bd.className = 'verdict-badge ' + (inc?'in':'out');
-    ov.className = 'verdict-overlay show';
-
-    if (navigator.vibrate) navigator.vibrate(inc ? [50] : [80,40,80]);
-
-    if(inc) statsIn++; else statsOut++;
-    updateStats();
-    addLog(inc, ball);
-    landingPoints.push({ nx:ball.x/canvas.width, ny:ball.y/canvas.height, inc });
-    if (landingPoints.length>60) landingPoints.shift();
-    drawMiniMap();
-
-    clearTimeout(verdictTimeout);
-    verdictTimeout = setTimeout(() => ov.classList.remove('show'), 2200);
-  }
-
-  // ─── Stats ───────────────────────────────────────────────────
-  function updateStats() {
-    const total=statsIn+statsOut;
-    document.getElementById('fIn').textContent = statsIn;
-    document.getElementById('fOut').textContent = statsOut;
-    document.getElementById('sIn').textContent = statsIn;
-    document.getElementById('sOut').textContent = statsOut;
-    document.getElementById('sTotal').textContent = total;
-    document.getElementById('sPct').textContent = total>0 ? Math.round(statsIn/total*100)+'%' : '—';
-  }
-
-  function addLog(inc, ball) {
-    const list=document.getElementById('logList');
-    const el=document.createElement('div');
-    el.className='log-item';
-    el.innerHTML=`<div class="log-dot ${inc?'in':'out'}"></div>
-      <span class="log-verdict ${inc?'in':'out'}">${inc?'IN':'OUT'}</span>
-      <span class="log-coords">${ball.x}, ${ball.y}</span>`;
-    list.insertBefore(el,list.firstChild);
-    if (list.children.length>25) list.removeChild(list.lastChild);
-  }
-
-  function clearAll() {
-    statsIn=0; statsOut=0; updateStats();
-    landingPoints=[]; drawMiniMap();
-    document.getElementById('logList').innerHTML='';
-    ballHistory=[]; lastBallPos=null; motionFrames=0;
-  }
-
-  // ─── Mini Map ────────────────────────────────────────────────
-  function drawMiniMap() {
-    const W=trailCanvas.width, H=trailCanvas.height;
-    trailCtx.clearRect(0,0,W,H);
-    trailCtx.fillStyle='#0a0c0f'; trailCtx.fillRect(0,0,W,H);
-
-    // Get active court (manual or auto-detected)
-    const activeCorners = courtCorners.length === 4 ? courtCorners : 
-                          (detectedCourt && detectedCourt.corners ? detectedCourt.corners : null);
-
-    if (activeCorners && activeCorners.length === 4) {
-      // Map court corners to minimap
-      const padding = 10;
-      const mapW = W - 2 * padding;
-      const mapH = H - 2 * padding;
-      
-      const mcorners = activeCorners.map(c => ({
-        x: padding + c.x * mapW,
-        y: padding + c.y * mapH
-      }));
-
-      // Draw court outline
-      trailCtx.beginPath();
-      trailCtx.moveTo(mcorners[0].x, mcorners[0].y);
-      mcorners.forEach(c => trailCtx.lineTo(c.x, c.y));
-      trailCtx.closePath();
-      trailCtx.fillStyle='rgba(200,241,53,0.08)';
-      trailCtx.fill();
-      trailCtx.strokeStyle='#c8f135aa';
-      trailCtx.lineWidth=1.5;
-      trailCtx.stroke();
-
-      // Draw net line
-      const netL = mid(mcorners[0], mcorners[3]);
-      const netR = mid(mcorners[1], mcorners[2]);
-      trailCtx.beginPath();
-      trailCtx.moveTo(netL.x, netL.y);
-      trailCtx.lineTo(netR.x, netR.y);
-      trailCtx.strokeStyle='#35f1c8aa';
-      trailCtx.lineWidth=1;
-      trailCtx.setLineDash([3,2]);
-      trailCtx.stroke();
-      trailCtx.setLineDash([]);
-
-      // Draw kitchen lines
-      [0.28, 0.72].forEach(f => {
-        const kL = lerp(mcorners[0], mcorners[3], f);
-        const kR = lerp(mcorners[1], mcorners[2], f);
-        trailCtx.beginPath();
-        trailCtx.moveTo(kL.x, kL.y);
-        trailCtx.lineTo(kR.x, kR.y);
-        trailCtx.strokeStyle='rgba(200,241,53,0.35)';
-        trailCtx.lineWidth=0.75;
-        trailCtx.setLineDash([2,2]);
-        trailCtx.stroke();
-        trailCtx.setLineDash([]);
-      });
-
-      // Draw corner markers
-      mcorners.forEach((c, i) => {
-        trailCtx.beginPath();
-        trailCtx.arc(c.x, c.y, 3, 0, Math.PI*2);
-        trailCtx.fillStyle='#c8f135cc';
-        trailCtx.fill();
-      });
-    } else {
-      // Fallback: simple rectangle court
-      trailCtx.strokeStyle='#c8f13540'; 
-      trailCtx.lineWidth=1;
-      trailCtx.strokeRect(10, 10, W-20, H-20);
-      trailCtx.beginPath();
-      trailCtx.moveTo(10, H/2); 
-      trailCtx.lineTo(W-10, H/2);
-      trailCtx.strokeStyle='#35f1c840'; 
-      trailCtx.stroke();
-    }
-
-    // Draw landing points
-    if (activeCorners && activeCorners.length === 4) {
-      const padding = 10;
-      const mapW = W - 2 * padding;
-      const mapH = H - 2 * padding;
-      
-      landingPoints.forEach(p => {
-        const x = padding + p.nx * mapW;
-        const y = padding + p.ny * mapH;
-        trailCtx.beginPath();
-        trailCtx.arc(x, y, 4, 0, Math.PI*2);
-        trailCtx.fillStyle = p.inc ? '#c8f135dd' : '#ff4d4ddd';
-        trailCtx.fill();
-        if (p.inc) {
-          trailCtx.strokeStyle = '#c8f135ff';
-        } else {
-          trailCtx.strokeStyle = '#ff4d4dff';
-        }
-        trailCtx.lineWidth = 1;
-        trailCtx.stroke();
-      });
-    } else {
-      // Fallback: simple dot display
-      landingPoints.forEach(p => {
-        const x=10+p.nx*(W-20), y=10+p.ny*(H-20);
-        trailCtx.beginPath(); 
-        trailCtx.arc(x,y,4,0,Math.PI*2);
-        trailCtx.fillStyle=p.inc?'#c8f135dd':'#ff4d4ddd'; 
-        trailCtx.fill();
-      });
-    }
-
-    // Draw title/info
-    trailCtx.fillStyle='#c8f13588';
-    trailCtx.font='11px DM Mono, monospace';
-    trailCtx.fillText(`Landings: ${landingPoints.length}`, 12, H-3);
-  }
-
-
-  // ─── Calibration ─────────────────────────────────────────────
-  function toggleCalibration() {
-    isCalibrating=!isCalibrating;
-    const hint=document.getElementById('calibHint');
-    const btn=document.getElementById('btnCalib');
-    const sBtn=document.getElementById('calibSheetBtn');
-    if (isCalibrating) {
-      courtCorners=[];
-      canvas.classList.add('calibrating');
-      btn.classList.add('active');
-      hint.textContent='TAP CORNER 1 / 4';
-      hint.classList.add('show');
-      sBtn.textContent='⊹ CALIBRATING…';
-    } else {
-      canvas.classList.remove('calibrating');
-      btn.classList.remove('active');
-      hint.classList.remove('show');
-      sBtn.textContent=courtCorners.length===4?'⊹ CALIBRATED ✓':'⊹ START CALIBRATION';
-    }
-  }
-
-  function resetCalibration() {
-    courtCorners=[]; isCalibrating=false;
-    canvas.classList.remove('calibrating');
-    document.getElementById('calibHint').classList.remove('show');
-    document.getElementById('btnCalib').classList.remove('active');
-    document.getElementById('calibSheetBtn').textContent='⊹ START CALIBRATION';
-  }
-
-  function handleTap(clientX, clientY) {
-    if (!isCalibrating) return;
-    const rect=canvas.getBoundingClientRect();
-    const x=(clientX-rect.left)/rect.width;
-    const y=(clientY-rect.top)/rect.height;
-    courtCorners.push({x,y});
-    const hint=document.getElementById('calibHint');
-    if (courtCorners.length<4) {
-      hint.textContent=`TAP CORNER ${courtCorners.length+1} / 4`;
-    } else {
-      isCalibrating=false;
-      canvas.classList.remove('calibrating');
-      document.getElementById('btnCalib').classList.remove('active');
-      hint.classList.remove('show');
-      document.getElementById('calibSheetBtn').textContent='⊹ CALIBRATED ✓';
-    }
-  }
-
-  canvas.addEventListener('click', e => handleTap(e.clientX, e.clientY));
-  canvas.addEventListener('touchend', e => {
-    if (!isCalibrating) return;
-    e.preventDefault();
-    const t=e.changedTouches[0];
-    handleTap(t.clientX, t.clientY);
-  }, { passive:false });
-
-  // ─── Sheet ───────────────────────────────────────────────────
-  function openSheet() {
-    document.getElementById('sheet').classList.add('open');
-    document.getElementById('sheetBackdrop').classList.add('show');
-    drawMiniMap();
-  }
-  function closeSheet() {
-    document.getElementById('sheet').classList.remove('open');
-    document.getElementById('sheetBackdrop').classList.remove('show');
-  }
-
-  let sheetY0=0;
-  document.getElementById('sheet').addEventListener('touchstart', e => { sheetY0=e.touches[0].clientY; }, {passive:true});
-  document.getElementById('sheet').addEventListener('touchend', e => { if(e.changedTouches[0].clientY-sheetY0>80) closeSheet(); }, {passive:true});
-
-  // ─── Helpers ─────────────────────────────────────────────────
-  function mid(a,b)    { return {x:(a.x+b.x)/2, y:(a.y+b.y)/2}; }
-  function lerp(a,b,t) { return {x:a.x+(b.x-a.x)*t, y:a.y+(b.y-a.y)*t}; }
-
-  drawMiniMap();
-</script>
+<script type="module" src="js/main.js"></script>
 </body>
 </html>
